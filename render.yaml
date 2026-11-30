@@ -7,7 +7,7 @@ services:
     runtime: python
     region: oregon
     plan: free
-    buildCommand: pip install -r api/requirements.txt
+    buildCommand: pip install --no-cache-dir -r api/requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
     startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
@@ -22,7 +22,10 @@ services:
       - key: SECRET_KEY
         generateValue: true
       - key: FRONTEND_URL
-        sync: false
+        fromService:
+          type: web
+          name: truthlens-frontend
+          property: host
       - key: ALLOWED_ORIGINS
         value: "*"
       - key: TRUTHLENS_MODEL_PATH
@@ -43,4 +46,7 @@ services:
         destination: /index.html
     envVars:
       - key: REACT_APP_API_URL
-        sync: false
+        fromService:
+          type: web
+          name: truthlens-api
+          property: host

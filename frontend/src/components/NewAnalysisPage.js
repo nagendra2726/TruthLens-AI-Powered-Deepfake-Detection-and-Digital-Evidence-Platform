@@ -1,14 +1,15 @@
 import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { UploadCloud, X, Image, Video, Volume2, ArrowRight, AlertCircle } from 'lucide-react';
+import { UploadCloud, X, Image, Video, Volume2, ArrowRight, AlertCircle, Settings, RefreshCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { db } from '../config/firebase';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 
-import { API_BASE_URL } from '../config/api';
+import { API_BASE_URL, getApiBaseUrl, apiFetch } from '../config/api';
+import { BackendSettingsModal } from './BackendSettingsModal';
 
 // ── Scanning Overlay ─────────────────────────────────────
-const ScanOverlay = ({ steps, currentStep }) => (
+const ScanOverlay = ({ steps, currentStep, notice }) => (
   <div className="scan-overlay">
     <div style={{ maxWidth: 420, width: '100%', padding: '2rem 1.5rem', textAlign: 'center' }}>
       <div style={{
@@ -22,9 +23,23 @@ const ScanOverlay = ({ steps, currentStep }) => (
       <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text)', marginBottom: '0.35rem' }}>
         Analyzing your media
       </h2>
-      <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '1.75rem' }}>
+      <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: notice ? '0.75rem' : '1.75rem' }}>
         This may take a few seconds. Please wait.
       </p>
+      {notice && (
+        <div style={{
+          padding: '0.5rem 0.8rem',
+          borderRadius: '6px',
+          background: '#fffbeb',
+          border: '1px solid #fde68a',
+          color: '#92400e',
+          fontSize: '0.8rem',
+          marginBottom: '1.25rem',
+          lineHeight: 1.4,
+        }}>
+          {notice}
+        </div>
+      )}
       <div style={{ textAlign: 'left', background: 'var(--bg-white)', border: '1px solid var(--border)', borderRadius: 'var(--r-lg)', padding: '1.25rem' }}>
         {steps.map((step, idx) => {
           const state = idx < currentStep ? 'done' : idx === currentStep ? 'active' : 'pending';
@@ -143,7 +158,9 @@ const NewAnalysisPage = ({ onAnalysisComplete }) => {
   const [susPreview, setSusPreview] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [scanStep, setScanStep] = useState(0);
+  const [scanNotice, setScanNotice] = useState('');
   const [error, setError] = useState('');
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const navigate = useNavigate();
 
   const SINGLE_STEPS = [
@@ -196,7 +213,7 @@ const NewAnalysisPage = ({ onAnalysisComplete }) => {
       setError('File size exceeds the 50MB limit. Please upload a smaller image.');
       return;
     }
-    setAnalyzing(true); setError('');
+    setAnalyzing(true); setError(''); setScanNotice('');
     const timer = simulateScan(SINGLE_STEPS);
     const isAudio = singleFile.type.startsWith('audio/') || /\.(wav|mp3|flac|ogg|m4a|aac)$/i.test(singleFile.name);
     const isVideo = singleFile.type.startsWith('video/') || /\.(mp4|avi|mov|mkv)$/i.test(singleFile.name);
@@ -208,12 +225,18 @@ const NewAnalysisPage = ({ onAnalysisComplete }) => {
     try {
       let res;
       try {
-        res = await fetch(`${API_BASE_URL}/api/analyze`, { method: 'POST', body: form });
+        res = await apiFetch('/api/analyze', { method: 'POST', body: form }, {
+          onProgress: (msg) => setScanNotice(msg),
+          retries: 2,
+        });
         if (!res.ok && res.status === 404) {
-          res = await fetch(`${API_BASE_URL}/detect`, { method: 'POST', body: form });
+          res = await apiFetch('/detect', { method: 'POST', body: form }, {
+            onProgress: (msg) => setScanNotice(msg),
+            retries: 1,
+          });
         }
       } catch (netErr) {
-        throw new Error('Unable to analyze the image. Please check that the backend is running and try again.');
+        throw new Error(`Unable to reach TruthLens backend at ${getApiBaseUrl()}. If using Render Free Tier, the service may be spinning up (~45-60s). Please check your backend URL and try again.`);
       }
       let data = {};
       try {
@@ -317,17 +340,18 @@ const NewAnalysisPage = ({ onAnalysisComplete }) => {
       clearInterval(timer);
       let msg = err.message || 'Analysis could not be completed. Please try again.';
       if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('Load failed')) {
-        msg = 'Unable to analyze the image. Please check that the backend is running and try again.';
+        msg = `Unable to connect to TruthLens backend at ${getApiBaseUrl()}. Please verify your backend server is running and try again.`;
       }
       setError(msg);
       setAnalyzing(false);
+      setScanNotice('');
     }
   };
 
   // Compare Analysis
   const handleCompare = async () => {
     if (!refFile || !susFile) return;
-    setAnalyzing(true); setError('');
+    setAnalyzing(true); setError(''); setScanNotice('');
     const timer = simulateScan(COMPARE_STEPS);
     const form = new FormData();
     form.append('reference_media', refFile);
@@ -335,9 +359,12 @@ const NewAnalysisPage = ({ onAnalysisComplete }) => {
     try {
       let res;
       try {
-        res = await fetch(`${API_BASE_URL}/analyze/compare`, { method: 'POST', body: form });
+        res = await apiFetch('/analyze/compare', { method: 'POST', body: form }, {
+          onProgress: (msg) => setScanNotice(msg),
+          retries: 2,
+        });
       } catch (netErr) {
-        throw new Error('Unable to analyze the image. Please check that the backend is running and try again.');
+        throw new Error(`Unable to reach TruthLens backend at ${getApiBaseUrl()}. If using Render Free Tier, the service may be spinning up (~45-60s). Please check your backend URL and try again.`);
       }
       let data = {};
       try {
@@ -367,10 +394,11 @@ const NewAnalysisPage = ({ onAnalysisComplete }) => {
       clearInterval(timer);
       let msg = err.message || 'Analysis could not be completed. Please try again.';
       if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('Load failed')) {
-        msg = 'Unable to analyze the image. Please check that the backend is running and try again.';
+        msg = `Unable to connect to TruthLens backend at ${getApiBaseUrl()}. Please verify your backend server is running and try again.`;
       }
       setError(msg);
       setAnalyzing(false);
+      setScanNotice('');
     }
   };
 
@@ -379,7 +407,7 @@ const NewAnalysisPage = ({ onAnalysisComplete }) => {
 
   return (
     <>
-      {analyzing && <ScanOverlay steps={mode === 'single' ? SINGLE_STEPS : COMPARE_STEPS} currentStep={scanStep} />}
+      {analyzing && <ScanOverlay steps={mode === 'single' ? SINGLE_STEPS : COMPARE_STEPS} currentStep={scanStep} notice={scanNotice} />}
 
       <div className="fade-in" style={{ maxWidth: 780, margin: '0 auto' }}>
         {/* Header */}
@@ -414,9 +442,54 @@ const NewAnalysisPage = ({ onAnalysisComplete }) => {
         </div>
 
         {error && (
-          <div className="alert alert-error mb-4" role="alert">
-            <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>{error}</span>
+          <div className="alert alert-error mb-4" role="alert" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem' }}>
+              <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 1, color: '#dc2626' }} />
+              <div style={{ flex: 1, fontSize: '0.875rem', lineHeight: 1.5 }}>
+                {error}
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: '1.6rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setSettingsModalOpen(true)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  padding: '0.35rem 0.75rem',
+                  borderRadius: '6px',
+                  background: '#ffffff',
+                  border: '1px solid #fca5a5',
+                  color: '#b91c1c',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <Settings size={14} /> Configure Backend URL
+              </button>
+              <button
+                type="button"
+                onClick={mode === 'single' ? handleSingle : handleCompare}
+                disabled={analyzing}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  padding: '0.35rem 0.75rem',
+                  borderRadius: '6px',
+                  background: '#ef4444',
+                  border: 'none',
+                  color: '#ffffff',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <RefreshCw size={14} /> Retry
+              </button>
+            </div>
           </div>
         )}
 
@@ -489,6 +562,13 @@ const NewAnalysisPage = ({ onAnalysisComplete }) => {
           TruthLens provides AI-assisted authenticity analysis. Results may contain errors and should not be considered definitive proof of authenticity or manipulation.
         </div>
       </div>
+
+      {/* Backend Settings Modal */}
+      <BackendSettingsModal
+        isOpen={settingsModalOpen}
+        onClose={() => setSettingsModalOpen(false)}
+        onUrlChanged={() => setError('')}
+      />
     </>
   );
 };

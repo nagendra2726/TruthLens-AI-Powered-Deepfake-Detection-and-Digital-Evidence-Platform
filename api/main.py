@@ -458,22 +458,32 @@ _default_cors_origins = [
 _frontend_url_env = os.environ.get("FRONTEND_URL", "").strip().rstrip("/")
 _allowed_origins_env = os.environ.get("ALLOWED_ORIGINS", "").strip()
 
+def _add_origin_variants(target_list: list, origin_raw: str):
+    cleaned = origin_raw.strip().rstrip("/")
+    if not cleaned or cleaned == "*":
+        return
+    variants = [cleaned]
+    if not cleaned.startswith("http://") and not cleaned.startswith("https://"):
+        variants.append(f"https://{cleaned}")
+        variants.append(f"http://{cleaned}")
+    for v in variants:
+        if v not in target_list:
+            target_list.append(v)
+
 _cors_origins = list(_default_cors_origins)
-if _frontend_url_env and _frontend_url_env not in _cors_origins:
-    _cors_origins.append(_frontend_url_env)
+if _frontend_url_env:
+    _add_origin_variants(_cors_origins, _frontend_url_env)
 if _allowed_origins_env:
     for _orig in _allowed_origins_env.split(","):
-        _cleaned = _orig.strip().rstrip("/")
-        if _cleaned and _cleaned not in _cors_origins:
-            _cors_origins.append(_cleaned)
+        _add_origin_variants(_cors_origins, _orig)
 
 _allow_all_cors = "*" in _cors_origins or _allowed_origins_env == "*"
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"] if _allow_all_cors else _cors_origins,
-    allow_origin_regex=r"https://.*\.(onrender\.com|vercel\.app)" if not _allow_all_cors else None,
-    allow_credentials=False if _allow_all_cors else True,
+    allow_origin_regex=r"^https?://([a-zA-Z0-9_-]+\.)*(onrender\.com|vercel\.app|localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_credentials=True if not _allow_all_cors else False,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["Content-Disposition", "Content-Length"],

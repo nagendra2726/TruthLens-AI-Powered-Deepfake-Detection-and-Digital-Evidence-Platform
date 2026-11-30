@@ -1,12 +1,39 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
-import { Shield, LayoutDashboard, Scan, Clock, User, LogOut, Menu, X, ChevronDown, HelpCircle } from 'lucide-react';
+import { Shield, LayoutDashboard, Scan, Clock, User, LogOut, Menu, X, ChevronDown, HelpCircle, Server } from 'lucide-react';
+import { BackendSettingsModal } from './BackendSettingsModal';
+import { getApiBaseUrl, checkBackendHealth, wakeBackend } from '../config/api';
 
 const AppShell = ({ children, onLogout, username = 'User' }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [apiStatus, setApiStatus] = useState('checking'); // 'checking' | 'online' | 'waking' | 'offline'
+  const [activeUrl, setActiveUrl] = useState(getApiBaseUrl());
   const navigate = useNavigate();
   const location = useLocation();
+
+  const verifyBackend = useCallback(async (targetUrl = getApiBaseUrl()) => {
+    setApiStatus('checking');
+    wakeBackend(targetUrl);
+    const res = await checkBackendHealth(targetUrl, 6000);
+    if (res.ok) {
+      setApiStatus('online');
+    } else if (res.isTimeout || res.status === 502 || res.status === 503 || res.status === 504) {
+      setApiStatus('waking');
+    } else {
+      setApiStatus('offline');
+    }
+  }, []);
+
+  useEffect(() => {
+    setActiveUrl(getApiBaseUrl());
+    verifyBackend();
+    const interval = setInterval(() => {
+      verifyBackend();
+    }, 60000);
+    return () => clearInterval(interval);
+  }, [verifyBackend]);
 
   useEffect(() => { setMobileOpen(false); setProfileOpen(false); }, [location.pathname]);
 
@@ -86,7 +113,41 @@ const AppShell = ({ children, onLogout, username = 'User' }) => {
           </nav>
 
           {/* Right */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+            {/* Backend Connection Status Pill */}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              title={`API Backend: ${activeUrl || 'Not configured'} (Click to configure or test)`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                padding: '0.28rem 0.65rem',
+                borderRadius: '999px',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                border: '1px solid',
+                borderColor: apiStatus === 'online' ? '#bbf7d0' : apiStatus === 'waking' ? '#fde68a' : apiStatus === 'checking' ? '#e2e8f0' : '#fecaca',
+                background: apiStatus === 'online' ? '#f0fdf4' : apiStatus === 'waking' ? '#fffbeb' : apiStatus === 'checking' ? '#f8fafc' : '#fef2f2',
+                color: apiStatus === 'online' ? '#166534' : apiStatus === 'waking' ? '#92400e' : apiStatus === 'checking' ? '#64748b' : '#991b1b',
+                cursor: 'pointer',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <span
+                style={{
+                  width: 7, height: 7,
+                  borderRadius: '50%',
+                  background: apiStatus === 'online' ? '#22c55e' : apiStatus === 'waking' ? '#f59e0b' : apiStatus === 'checking' ? '#94a3b8' : '#ef4444',
+                  boxShadow: apiStatus === 'online' ? '0 0 6px #22c55e' : 'none',
+                }}
+              />
+              <span className="desktop-only">
+                {apiStatus === 'online' ? 'API Online' : apiStatus === 'waking' ? 'Waking...' : apiStatus === 'checking' ? 'Connecting...' : 'API Offline'}
+              </span>
+            </button>
+
             {/* Profile dropdown */}
             <div style={{ position: 'relative' }}>
               <button
@@ -213,6 +274,16 @@ const AppShell = ({ children, onLogout, username = 'User' }) => {
           <span>AI-assisted analysis. Results should be independently reviewed and should not be treated as definitive proof.</span>
         </p>
       </footer>
+
+      {/* Backend Settings & Verification Modal */}
+      <BackendSettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onUrlChanged={(newUrl) => {
+          setActiveUrl(newUrl);
+          verifyBackend(newUrl);
+        }}
+      />
     </div>
   );
 };
