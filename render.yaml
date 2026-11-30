@@ -46,7 +46,4 @@ services:
         destination: /index.html
     envVars:
       - key: REACT_APP_API_URL
-        fromService:
-          type: web
-          name: truthlens-api
-          property: host
+        value: https://truthlens-api-vdja.onrender.com

@@ -34,6 +34,12 @@ export const sanitizeUrl = (rawUrl) => {
   let clean = rawUrl.trim().replace(/\/+$/, "");
   if (!clean) return "";
 
+  // If host has no dot and is not localhost (e.g. Render internal host name 'truthlens-api-vdja'), append .onrender.com
+  let hostPart = clean.replace(/^https?:\/\//i, "").split("/")[0].split(":")[0];
+  if (hostPart && !hostPart.includes(".") && !hostPart.includes("localhost") && !hostPart.includes("127.0.0.1")) {
+    clean = clean.replace(hostPart, `${hostPart}.onrender.com`);
+  }
+
   // If protocol is missing, add proper protocol
   if (!/^https?:\/\//i.test(clean)) {
     clean = (isLocalhost ? "http://" : "https://") + clean;
@@ -96,6 +102,9 @@ export const getBackendCandidates = () => {
   // 5. Render automatic service naming correlation
   if (typeof window !== "undefined" && window.location.hostname.includes(".onrender.com")) {
     const host = window.location.hostname; // e.g. truthlens-frontend-qbc3.onrender.com
+    // Active verified backend service URL
+    add("https://truthlens-api-vdja.onrender.com");
+
     // Try replacing "frontend" with "api" (keeps same random hash)
     if (host.includes("frontend")) {
       add(`https://${host.replace("frontend", "api")}`);
