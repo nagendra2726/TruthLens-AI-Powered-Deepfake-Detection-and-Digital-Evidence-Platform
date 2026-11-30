@@ -28,8 +28,10 @@ services:
           property: host
       - key: ALLOWED_ORIGINS
         value: "*"
+      - key: TRUTHLENS_LOW_MEMORY
+        value: "1"
       - key: TRUTHLENS_MODEL_PATH
-        value: "dima806/deepfake_vs_real_image_detection"
+        value: "heuristic"
 
   # ─────────────────────────────────────────────────────────────
   # TruthLens Frontend Application (React)
