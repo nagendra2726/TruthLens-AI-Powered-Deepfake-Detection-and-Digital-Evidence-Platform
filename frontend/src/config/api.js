@@ -223,6 +223,12 @@ export const waitForBackendReady = async (baseUrl, onProgress = () => {}, maxWai
       return false;
     }
 
+    // If the check failed very quickly (< 2s) without a timeout (e.g. CORS-blocked 429/502 or offline),
+    // try at most once more after 8s so we don't spam Cloudflare or hang for 75s.
+    if (!health.isTimeout && health.latency < 2000 && attempt >= 2) {
+      return false;
+    }
+
     // Wait 8s before a second wake attempt
     await new Promise((r) => setTimeout(r, 8000));
   }
