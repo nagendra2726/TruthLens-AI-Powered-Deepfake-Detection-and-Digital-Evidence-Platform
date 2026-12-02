@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { Shield, LayoutDashboard, Scan, Clock, User, LogOut, Menu, X, ChevronDown, HelpCircle } from 'lucide-react';
 import { BackendSettingsModal } from './BackendSettingsModal';
-import { getApiBaseUrl, checkBackendHealth, wakeBackend } from '../config/api';
+import { getApiBaseUrl, checkBackendHealth } from '../config/api';
 
 const AppShell = ({ children, onLogout, username = 'User' }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -14,9 +14,8 @@ const AppShell = ({ children, onLogout, username = 'User' }) => {
   const location = useLocation();
 
   const verifyBackend = useCallback(async (targetUrl = getApiBaseUrl()) => {
-    setApiStatus(prev => (prev === 'online' ? 'online' : 'checking'));
-    wakeBackend(targetUrl);
-    const res = await checkBackendHealth(targetUrl, 15000);
+    setApiStatus(prev => (prev === 'online' ? 'online' : 'waking'));
+    const res = await checkBackendHealth(targetUrl, 60000);
     if (res.ok) {
       setApiStatus('online');
     } else if (res.isTimeout || res.status === 502 || res.status === 503 || res.status === 504) {
@@ -31,9 +30,9 @@ const AppShell = ({ children, onLogout, username = 'User' }) => {
     verifyBackend();
     const interval = setInterval(() => {
       verifyBackend();
-    }, apiStatus === 'waking' ? 8000 : 60000);
+    }, 120000);
     return () => clearInterval(interval);
-  }, [verifyBackend, apiStatus]);
+  }, [verifyBackend]);
 
   useEffect(() => { setMobileOpen(false); setProfileOpen(false); }, [location.pathname]);
 

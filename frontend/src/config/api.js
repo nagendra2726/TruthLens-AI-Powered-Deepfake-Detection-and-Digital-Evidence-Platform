@@ -198,7 +198,8 @@ export const wakeBackend = (targetUrl = API_BASE_URL) => {
 
 /**
  * Waits for a waking Render backend to respond 200 OK on /api/health.
- * Polls up to maxWaitMs (default 75s) while reporting status via onProgress.
+ * Sends a single long-lived request (65s) because Render holds the request
+ * open while booting the container, avoiding Cloudflare 429 rate-limits.
  */
 export const waitForBackendReady = async (baseUrl, onProgress = () => {}, maxWaitMs = 75000) => {
   const start = Date.now();
@@ -206,25 +207,24 @@ export const waitForBackendReady = async (baseUrl, onProgress = () => {}, maxWai
 
   while (Date.now() - start < maxWaitMs) {
     attempt += 1;
-    const elapsedSec = Math.round((Date.now() - start) / 1000);
     onProgress(
-      elapsedSec < 5
+      attempt === 1
         ? "Waking up TruthLens backend server (Render Free Tier takes ~45s after idle sleep)..."
-        : `Waking up TruthLens backend server (${elapsedSec}s elapsed, please keep this tab open)...`
+        : "Still waiting for TruthLens backend server to come online..."
     );
 
-    const health = await checkBackendHealth(baseUrl, 20000);
+    const health = await checkBackendHealth(baseUrl, 65000);
     if (health.ok) {
       return true;
     }
 
-    // If the server explicitly answered with a non-transient 404, stop waiting on this URL
-    if (health.status === 404) {
+    // Stop waiting on hard 404 or Cloudflare 429 rate limit
+    if (health.status === 404 || health.status === 429) {
       return false;
     }
 
-    // Brief pause between wake probes
-    await new Promise((r) => setTimeout(r, 3000));
+    // Wait 8s before a second wake attempt
+    await new Promise((r) => setTimeout(r, 8000));
   }
 
   return false;
