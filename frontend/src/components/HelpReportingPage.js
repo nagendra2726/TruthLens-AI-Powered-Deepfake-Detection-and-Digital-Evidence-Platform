@@ -5,7 +5,7 @@ import {
   BookOpen, Save, ExternalLink, Copy, Check, AlertTriangle,
   ArrowLeft, PhoneCall, FileText
 } from 'lucide-react';
-import { API_BASE_URL } from '../config/api';
+import { apiFetch } from '../config/api';
 
 export default function HelpReportingPage() {
   const location = useLocation();
@@ -52,7 +52,7 @@ export default function HelpReportingPage() {
     try {
       localStorage.setItem(`truthlens_docket_${caseId}`, JSON.stringify(docket));
 
-      await fetch(`${API_BASE_URL}/api/cases/${caseId}/docket`, {
+      await apiFetch(`/api/cases/${caseId}/docket`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(docket)

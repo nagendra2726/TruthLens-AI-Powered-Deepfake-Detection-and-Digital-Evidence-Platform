@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { db } from '../config/firebase';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 
-import { API_BASE_URL, getApiBaseUrl, apiFetch } from '../config/api';
+import { getApiBaseUrl, apiFetch } from '../config/api';
 import { BackendSettingsModal } from './BackendSettingsModal';
 
 // ── Scanning Overlay ─────────────────────────────────────
@@ -224,12 +224,13 @@ const NewAnalysisPage = ({ onAnalysisComplete }) => {
     form.append('media_type', mediaType);
     try {
       let res;
+      const primaryEndpoint = mediaType === 'image' ? '/api/analyze' : '/detect';
       try {
-        res = await apiFetch('/api/analyze', { method: 'POST', body: form }, {
+        res = await apiFetch(primaryEndpoint, { method: 'POST', body: form }, {
           onProgress: (msg) => setScanNotice(msg),
           retries: 2,
         });
-        if (!res.ok && res.status === 404) {
+        if (mediaType === 'image' && !res.ok && res.status === 404) {
           res = await apiFetch('/detect', { method: 'POST', body: form }, {
             onProgress: (msg) => setScanNotice(msg),
             retries: 1,

@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { db } from '../config/firebase';
 import { collection, query, orderBy, onSnapshot, doc, deleteDoc } from 'firebase/firestore';
 
-import { API_BASE_URL } from '../config/api';
+import { apiFetch } from '../config/api';
 import { downloadPDF } from '../utils/exportUtils';
 
 export function getStoredHistory() {
@@ -70,7 +70,7 @@ const HistoryPage = () => {
     try {
       if (!item.caseFileGenerated) {
         // Generate on demand
-        await fetch(`${API_BASE_URL}/api/cases/${caseId}/generate`, { method: 'POST' });
+        await apiFetch(`/api/cases/${caseId}/generate`, { method: 'POST' });
         item.caseFileGenerated = true;
         setHistory(prev => prev.map(h => (h.caseId === caseId || h.id === caseId) ? { ...h, caseFileGenerated: true } : h));
         try {
@@ -81,7 +81,7 @@ const HistoryPage = () => {
       }
 
       // Download
-      const res = await fetch(`${API_BASE_URL}/reports/${caseId}/case-file/download`);
+      const res = await apiFetch(`/reports/${caseId}/case-file/download`);
       if (res.ok) {
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
@@ -106,7 +106,7 @@ const HistoryPage = () => {
     e.stopPropagation();
     setDlId(caseId);
     try {
-      const res = await fetch(`${API_BASE_URL}/reports/${caseId}/download`);
+      const res = await apiFetch(`/reports/${caseId}/download`);
       if (res.ok) {
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Server, CheckCircle2, AlertCircle, RefreshCw, ExternalLink } from 'lucide-react';
+import { X, Server, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 import {
   getApiBaseUrl,
   setApiBaseUrl,

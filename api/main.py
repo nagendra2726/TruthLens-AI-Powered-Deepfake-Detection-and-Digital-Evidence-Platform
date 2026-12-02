@@ -32,6 +32,7 @@ if _SDK_DIR not in sys.path:
     sys.path.insert(2, _SDK_DIR)
 
 import time
+import gc
 import base64
 import requests
 import logging
@@ -1411,7 +1412,10 @@ async def analyze_single_media_for_compare(
 
     if media_type == "image":
         try:
-            from api.services.ai_detector import get_ai_detector
+            try:
+                from api.services.ai_detector import get_ai_detector
+            except ImportError:
+                from services.ai_detector import get_ai_detector
             detector = get_ai_detector()
             pil_img = Image.open(io.BytesIO(file_contents)).convert("RGB")
             ai_res = detector.predict_image(pil_img)
@@ -1429,30 +1433,33 @@ async def analyze_single_media_for_compare(
             pf_res = ImageForensicsAnalyzer.analyze_image(file_contents)
 
             logger.info(
-                f"Request {req_id} [{role}]: TruthLens ViT inference complete on '{file.filename}'. "
+                f"Request {req_id} [{role}]: TruthLens analysis complete on '{file.filename}'. "
                 f"Classification={ai_res['classification']} ({pred_token}), P(Fake)={ai_res['ai_probability']:.4f}"
             )
 
+            model_label = ai_res.get("model_name", "TruthLens AI Detector")
+            arch_label = ai_res.get("architecture", "Forensic & ViT Engine")
             auth_result = {
                 "ai_probability": ai_res["ai_probability"],
                 "real_probability": ai_res["real_probability"],
                 "prediction": pred_token,
                 "confidence": ai_res["confidence"],
                 "verdict": "fake" if pred_token == "LIKELY_AI_GENERATED" else ("real" if pred_token == "LIKELY_REAL" else "inconclusive"),
-                "model_name": "TruthLens Fine-Tuned Vision Transformer",
-                "architecture": "Vision Transformer (ViT)",
+                "model_name": model_label,
+                "architecture": arch_label,
                 "pixel_forensics": pf_res.model_dump(),
                 "metadata_analysis": pf_res.metadata.model_dump() if hasattr(pf_res, "metadata") else {},
                 "model_results": {
-                    "TruthLens Fine-Tuned Vision Transformer": {
+                    model_label: {
                         "probability": ai_res["ai_probability"],
                         "prediction": ai_res["classification"],
                         "confidence": ai_res["confidence"],
-                        "model_name": "TruthLens Fine-Tuned Vision Transformer",
+                        "model_name": model_label,
                     }
                 },
-                "disclaimer": "AI-assisted screening using TruthLens Fine-Tuned Vision Transformer.",
+                "disclaimer": "AI-assisted screening. Results may contain errors and should not be treated as definitive proof.",
             }
+            gc.collect()
             return (auth_result, file_contents, media_type)
         except Exception as e_live:
             logger.warning(f"Request {req_id} [{role}]: Live TruthLens detector failed in compare: {e_live}")
@@ -3350,12 +3357,15 @@ except ImportError:
 async def truthlens_api_health_endpoint():
     """Health check endpoint required by TruthLens Phase 22."""
     detector = get_ai_detector()
+    low_mem = os.environ.get("TRUTHLENS_LOW_MEMORY", "1").strip() in ("1", "true", "True")
     return JSONResponse(
         status_code=200,
         content={
             "status": "ok",
             "service": "TruthLens",
             "version": "1.3.0",
+            "build": "2026-12-02",
+            "low_memory_mode": low_mem,
             "ai_model_loaded": detector.is_loaded,
             "device": str(detector.device),
             "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -3504,6 +3514,7 @@ async def truthlens_api_analyze_endpoint(
         },
     )
     save_case(db, ev_case)
+    gc.collect()
 
     return {
         "success": True,

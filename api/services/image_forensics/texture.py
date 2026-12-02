@@ -52,16 +52,16 @@ def extract_texture_signals(rgb_image: Image.Image) -> TextureSignals:
     # 1. LBP entropy
     lbp_entropy = compute_lbp_entropy(gray_arr)
 
-    # 2. Local spatial variance (4x4 tiled variance)
+    # 2. Local spatial variance (8x8 tiled variance, vectorized for speed)
     h, w = gray_arr.shape
     step = 8
-    local_vars = []
-    for y in range(0, h - step, step):
-        for x in range(0, w - step, step):
-            tile = gray_arr[y : y + step, x : x + step]
-            local_vars.append(float(np.var(tile)))
-
-    local_var_mean = float(np.mean(local_vars)) if local_vars else float(np.var(gray_arr))
+    h_trim = (h // step) * step
+    w_trim = (w // step) * step
+    if h_trim >= step and w_trim >= step:
+        tiles = gray_arr[:h_trim, :w_trim].reshape(h_trim // step, step, w_trim // step, step)
+        local_var_mean = float(np.mean(np.var(tiles, axis=(1, 3))))
+    else:
+        local_var_mean = float(np.var(gray_arr))
 
     # 3. Spatial gradient texture variance
     dx = np.diff(gray_arr, axis=1)

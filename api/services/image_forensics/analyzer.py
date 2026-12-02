@@ -35,7 +35,7 @@ class ImageForensicsAnalyzer:
         rgb_img = img.convert("RGB")
         w, h = rgb_img.size
 
-        # Image quality / reliability check
+        # Image quality / reliability check (evaluated against original resolution)
         if w < 64 or h < 64:
             quality = SignalQuality.FORENSIC_ANALYSIS_LIMITED
         elif w < 200 or h < 200:
@@ -44,6 +44,10 @@ class ImageForensicsAnalyzer:
             quality = SignalQuality.FAIR
         else:
             quality = SignalQuality.GOOD
+
+        # Downscale working image for CPU/memory safety on very large uploads
+        if max(w, h) > 1024:
+            rgb_img.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
 
         # 1. Feature extraction across all forensic domains
         noise_signals = extract_noise_signals(rgb_img)

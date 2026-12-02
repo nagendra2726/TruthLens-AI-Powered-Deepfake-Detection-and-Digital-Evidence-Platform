@@ -6,11 +6,11 @@
  * and custom cloud deployments.
  *
  * Features:
- * - Protocol enforcement (prevents Mixed Content and relative URL misinterpretation)
- * - Auto-detection for Render deployments (e.g. truthlens-frontend-xxxx -> truthlens-api-xxxx)
+ * - Protocol & Render domain enforcement (e.g. bare 'truthlens-api-vdja' -> 'https://truthlens-api-vdja.onrender.com')
  * - Runtime override via localStorage or URL query parameter (?apiUrl=...)
  * - Pre-emptive backend wake-up ping for Render Free Tier cold starts
- * - Resilient fetch helper with automatic candidate fallback and retry logic
+ * - Smart cold-start waiting: polls /api/health up to ~75s when waking from Render sleep
+ *   before replaying the actual upload request
  */
 
 const STORAGE_KEY = "TRUTHLENS_API_URL";
@@ -26,6 +26,7 @@ export const isLocalhost = Boolean(
 /**
  * Sanitizes and normalizes an API URL.
  * - Trims whitespace and removes trailing slashes
+ * - Appends .onrender.com for bare Render service hostnames
  * - Prepends https:// (or http:// on localhost) if protocol is omitted
  * - Upgrades http:// to https:// on HTTPS pages (avoiding Mixed Content)
  */
@@ -35,7 +36,7 @@ export const sanitizeUrl = (rawUrl) => {
   if (!clean) return "";
 
   // If host has no dot and is not localhost (e.g. Render internal host name 'truthlens-api-vdja'), append .onrender.com
-  let hostPart = clean.replace(/^https?:\/\//i, "").split("/")[0].split(":")[0];
+  const hostPart = clean.replace(/^https?:\/\//i, "").split("/")[0].split(":")[0];
   if (hostPart && !hostPart.includes(".") && !hostPart.includes("localhost") && !hostPart.includes("127.0.0.1")) {
     clean = clean.replace(hostPart, `${hostPart}.onrender.com`);
   }
@@ -99,32 +100,17 @@ export const getBackendCandidates = () => {
     process.env.VITE_API_BASE_URL;
   if (envVar) add(envVar);
 
-  // 5. Render automatic service naming correlation
+  // 5. Render verified cloud backend & localhost fallback
   if (typeof window !== "undefined" && window.location.hostname.includes(".onrender.com")) {
-    const host = window.location.hostname; // e.g. truthlens-frontend-qbc3.onrender.com
-    // Active verified backend service URL
     add("https://truthlens-api-vdja.onrender.com");
-
-    // Try replacing "frontend" with "api" (keeps same random hash)
-    if (host.includes("frontend")) {
-      add(`https://${host.replace("frontend", "api")}`);
-      add(`https://${host.replace("frontend", "backend")}`);
-    }
-    // Generic TruthLens Render service names
-    add("https://truthlens-api.onrender.com");
-    add("https://truthlens-backend.onrender.com");
-  }
-
-  // 6. Localhost development default
-  if (isLocalhost) {
+  } else if (isLocalhost) {
     const localHost = (typeof window !== "undefined" && window.location.hostname) || "localhost";
     add(`http://${localHost}:8000`);
     add("http://localhost:8000");
     add("http://127.0.0.1:8000");
+  } else {
+    add("https://truthlens-api-vdja.onrender.com");
   }
-
-  // 7. Fallback standard cloud URL
-  add("https://truthlens-api.onrender.com");
 
   return candidates;
 };
@@ -161,9 +147,9 @@ export const setApiBaseUrl = (newUrl) => {
 
 /**
  * Checks backend health at the given URL (or active API_BASE_URL).
- * Returns { ok: boolean, status: number, latency: number, data?: any, error?: string }
+ * Returns { ok: boolean, status?: number, latency: number, data?: any, error?: string, isTimeout?: boolean }
  */
-export const checkBackendHealth = async (targetUrl = API_BASE_URL, timeoutMs = 8000) => {
+export const checkBackendHealth = async (targetUrl = API_BASE_URL, timeoutMs = 15000) => {
   const baseUrl = sanitizeUrl(targetUrl);
   if (!baseUrl) return { ok: false, error: "Empty base URL", latency: 0 };
 
@@ -176,6 +162,7 @@ export const checkBackendHealth = async (targetUrl = API_BASE_URL, timeoutMs = 8
       method: "GET",
       signal: controller?.signal,
       headers: { Accept: "application/json" },
+      cache: "no-store",
     });
     const latency = Date.now() - start;
     if (res.ok) {
@@ -210,73 +197,126 @@ export const wakeBackend = (targetUrl = API_BASE_URL) => {
 };
 
 /**
- * Resilient API fetcher with automatic Render cold-start detection, candidate fallback,
- * and retry handling.
+ * Waits for a waking Render backend to respond 200 OK on /api/health.
+ * Polls up to maxWaitMs (default 75s) while reporting status via onProgress.
+ */
+export const waitForBackendReady = async (baseUrl, onProgress = () => {}, maxWaitMs = 75000) => {
+  const start = Date.now();
+  let attempt = 0;
+
+  while (Date.now() - start < maxWaitMs) {
+    attempt += 1;
+    const elapsedSec = Math.round((Date.now() - start) / 1000);
+    onProgress(
+      elapsedSec < 5
+        ? "Waking up TruthLens backend server (Render Free Tier takes ~45s after idle sleep)..."
+        : `Waking up TruthLens backend server (${elapsedSec}s elapsed, please keep this tab open)...`
+    );
+
+    const health = await checkBackendHealth(baseUrl, 20000);
+    if (health.ok) {
+      return true;
+    }
+
+    // If the server explicitly answered with a non-transient 404, stop waiting on this URL
+    if (health.status === 404) {
+      return false;
+    }
+
+    // Brief pause between wake probes
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+
+  return false;
+};
+
+/**
+ * Resilient API fetcher with automatic Render cold-start detection, health wake-up,
+ * candidate fallback, and retry handling.
  *
  * @param {string} path - API endpoint path (e.g. '/api/analyze')
  * @param {RequestInit} options - Standard fetch options
  * @param {Object} [config] - Optional configuration
  * @param {Function} [config.onProgress] - Status update callback (e.g. for Render wake-up notices)
- * @param {number} [config.retries] - Number of retry attempts on 502/503/timeout
+ * @param {number} [config.retries] - Number of direct retry attempts before health-wake fallback
  */
 export const apiFetch = async (path, options = {}, config = {}) => {
   const { onProgress = () => {}, retries = 2 } = config;
   const candidates = getBackendCandidates();
+  const active = getApiBaseUrl();
+
+  const urlsToTry = [
+    active,
+    ...candidates.filter((c) => c !== active),
+  ].filter(Boolean);
 
   let lastError = null;
-
-  // Try active URL first, then other candidates if active URL fails completely
-  const urlsToTry = [
-    API_BASE_URL,
-    ...candidates.filter(c => c !== API_BASE_URL),
-  ];
+  let lastBadResponse = null;
 
   for (let uIdx = 0; uIdx < urlsToTry.length; uIdx++) {
     const currentBase = urlsToTry[uIdx];
-    const fullUrl = `${currentBase}${path.startsWith('/') ? path : `/${path}`}`;
+    const fullUrl = `${currentBase}${path.startsWith("/") ? path : `/${path}`}`;
+    let wokeUpOnce = false;
 
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
-        if (attempt > 0) {
-          onProgress(`Backend is waking up (Render spin-up attempt ${attempt}/${retries})...`);
-          // Wait 3s before retry
-          await new Promise(r => setTimeout(r, 3000));
-        }
-
         const res = await fetch(fullUrl, options);
 
-        // If Render edge returns 502/503/504 while waking up, retry this URL
-        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
-          continue;
+        // Render returns 502/503/504 while waking from sleep or if a worker restarted
+        if (res.status === 502 || res.status === 503 || res.status === 504) {
+          lastBadResponse = res;
+          if (!wokeUpOnce) {
+            wokeUpOnce = true;
+            const ready = await waitForBackendReady(currentBase, onProgress, 75000);
+            if (ready) {
+              onProgress("Backend is online! Completing your analysis...");
+              continue;
+            }
+          }
+          if (attempt < retries) {
+            await new Promise((r) => setTimeout(r, 3000));
+            continue;
+          }
+          break;
         }
 
-        // If successful or client error (not 404/502/503), save working URL and return
+        // Valid response (2xx, or 4xx client error other than 404)
         if (res.ok || (res.status >= 400 && res.status < 500 && res.status !== 404)) {
-          if (currentBase !== API_BASE_URL) {
+          if (currentBase !== getApiBaseUrl()) {
             setApiBaseUrl(currentBase);
           }
           return res;
         }
 
-        // If 404, might be an alternate endpoint or wrong backend candidate
         if (res.status === 404 && uIdx < urlsToTry.length - 1) {
-          break; // Try next candidate URL
+          lastBadResponse = res;
+          break;
         }
 
         return res;
       } catch (netErr) {
         lastError = netErr;
-        // On network error (Render waking up or connection refused), retry or try next candidate
+        // Network error in browsers often happens when Render edge returns a 502/503 without CORS headers during spin-up
+        if (!wokeUpOnce) {
+          wokeUpOnce = true;
+          const ready = await waitForBackendReady(currentBase, onProgress, 75000);
+          if (ready) {
+            onProgress("Backend is online! Completing your analysis...");
+            continue;
+          }
+        }
         if (attempt < retries) {
+          await new Promise((r) => setTimeout(r, 3000));
           continue;
         }
       }
     }
   }
 
+  if (lastBadResponse) return lastBadResponse;
   throw lastError || new Error("Failed to reach TruthLens API backend across all candidate endpoints.");
 };
 
 export const getCaseFileDownloadUrl = (caseId) => `${getApiBaseUrl()}/reports/${caseId}/case-file/download`;
 export const getSummaryDownloadUrl = (caseId) => `${getApiBaseUrl()}/reports/${caseId}/summary/download`;
-export const generateCaseFile = (caseId) => apiFetch(`/api/cases/${caseId}/generate`, { method: "POST" }).then(r => r.json());
+export const generateCaseFile = (caseId) => apiFetch(`/api/cases/${caseId}/generate`, { method: "POST" }).then((r) => r.json());

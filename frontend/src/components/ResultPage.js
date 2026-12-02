@@ -7,7 +7,7 @@ import {
   Sparkles, ExternalLink
 } from 'lucide-react';
 
-import { API_BASE_URL } from '../config/api';
+import { apiFetch } from '../config/api';
 import { downloadPDF } from '../utils/exportUtils';
 
 export default function ResultPage() {
@@ -40,7 +40,7 @@ export default function ResultPage() {
       }
     } catch (_) { }
 
-    fetch(`${API_BASE_URL}/cases/${caseId}`)
+    apiFetch(`/cases/${caseId}`)
       .then(res => res.ok ? res.json() : Promise.reject())
       .then(data => {
         setResultData(data);
@@ -61,7 +61,7 @@ export default function ResultPage() {
   const handleViewReport = async () => {
     if (!targetCaseId) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/reports/${targetCaseId}/download?t=${Date.now()}`);
+      const res = await apiFetch(`/reports/${targetCaseId}/download?t=${Date.now()}`);
       if (res.ok) {
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
@@ -78,7 +78,7 @@ export default function ResultPage() {
     setDownloading(true);
     try {
       if (targetCaseId) {
-        const res = await fetch(`${API_BASE_URL}/reports/${targetCaseId}/download?t=${Date.now()}`);
+        const res = await apiFetch(`/reports/${targetCaseId}/download?t=${Date.now()}`);
         if (res.ok) {
           const blob = await res.blob();
           const url = URL.createObjectURL(blob);
@@ -125,7 +125,7 @@ export default function ResultPage() {
     setCaseFileStatus('generating');
     setCaseFileError(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/cases/${targetCaseId}/generate`, { method: 'POST' });
+      const res = await apiFetch(`/api/cases/${targetCaseId}/generate`, { method: 'POST' });
       if (!res.ok) throw new Error(`Server responded with ${res.status}`);
       setCaseFileStatus('ready');
     } catch (err) {
@@ -139,7 +139,7 @@ export default function ResultPage() {
     if (!targetCaseId) return;
     setCaseFileStatus('downloading');
     try {
-      const res = await fetch(`${API_BASE_URL}/reports/${targetCaseId}/case-file/download`);
+      const res = await apiFetch(`/reports/${targetCaseId}/case-file/download`);
       if (!res.ok) throw new Error(`Server responded with ${res.status}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

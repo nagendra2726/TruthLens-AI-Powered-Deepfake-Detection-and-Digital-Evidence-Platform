@@ -221,12 +221,22 @@ class TruthLensAIDetector:
             "is_model_live": True,
         }
 
+    @staticmethod
+    def _downscale_copy(rgb_img: Image.Image, max_dim: int = 1024) -> Image.Image:
+        w, h = rgb_img.size
+        if max(w, h) <= max_dim:
+            return rgb_img
+        copy = rgb_img.copy()
+        copy.thumbnail((max_dim, max_dim), Image.Resampling.BILINEAR)
+        return copy
+
     def _heuristic_fallback(self, rgb_img: Image.Image) -> Tuple[float, float]:
         """
         Deterministic, variance-based fallback for environments without model weights.
         Derives probability from high-frequency FFT and ELA variance rather than static numbers.
         """
-        arr = np.array(rgb_img.convert("L"), dtype=np.float32)
+        work_img = self._downscale_copy(rgb_img, max_dim=1024)
+        arr = np.array(work_img.convert("L"), dtype=np.float32)
         fft = np.fft.fftshift(np.fft.fft2(arr))
         mag = np.abs(fft)
         h, w = arr.shape
@@ -340,11 +350,16 @@ def extract_supporting_forensics(image_bytes: bytes, filename: str = "media.jpg"
     Extracts all physical image metrics and supporting characteristics.
     """
     img = Image.open(io.BytesIO(image_bytes))
-    rgb_img = img.convert("RGB")
     width, height = img.size
     total_pixels = width * height
     file_size_bytes = len(image_bytes)
     aspect_ratio = f"{round(width / max(1, height), 2)}:1"
+    img_format = img.format or "JPEG"
+
+    # Downscale working copy for CPU/memory efficiency on large uploads (512MB tier safe)
+    rgb_img = img.convert("RGB")
+    if max(width, height) > 1024:
+        rgb_img.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
 
     # Brightness & Contrast
     stat = ImageStat.Stat(rgb_img)
@@ -394,7 +409,7 @@ def extract_supporting_forensics(image_bytes: bytes, filename: str = "media.jpg"
             "aspect_ratio": aspect_ratio,
             "total_pixels": total_pixels,
             "color_channels": 3,
-            "format": img.format or "JPEG",
+            "format": img_format,
         },
         "optical_characteristics": {
             "brightness": brightness,
